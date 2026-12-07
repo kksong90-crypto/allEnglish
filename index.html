@@ -535,6 +535,7 @@
     const SHEET_URL = "https://script.google.com/macros/s/AKfycbxLW0buCbPNwp4RPYZo4rq5tgP8OgPmdOKc0nzuOiA0HtFG8-Qzyq_kcK5FV4fzL372fg/exec";
 
 
+    const STUDENT_ETYMOLOGY_ENABLED = true;
     const API_TIMEOUT_MS = 15000;
     const API_LONG_TIMEOUT_MS = 90000;
 
@@ -1283,6 +1284,7 @@ async function loadHomeContent(forceRefresh = false) {
 
     function resetUserScopedState() {
       globalThis.window?.__abEtyReader?.reset();
+      globalThis.window?.syncStudentEtymologyEntries?.(null);
       if (typeof AdminClassSchedule !== "undefined") AdminClassSchedule.reset();
       if (typeof StaffSchedulePreview !== "undefined") StaffSchedulePreview.reset();
       studentSessionEpoch += 1;
@@ -1427,7 +1429,19 @@ async function loadHomeContent(forceRefresh = false) {
       }
     }
 
+    function canReadStudentEtymology(user) {
+      return STUDENT_ETYMOLOGY_ENABLED && Boolean(user?.token) &&
+        ['student', 'teacher', 'admin'].includes(String(user.role).toLowerCase());
+    }
+
+    function syncStudentEtymologyEntries(user = currentUser) {
+      const visible = canReadStudentEtymology(user);
+      document.getElementById('student-ety-menu').hidden = !visible;
+      document.getElementById('student-ety-home').hidden = !visible;
+    }
+
     function afterLogin() {
+  globalThis.window?.syncStudentEtymologyEntries?.();
   document.getElementById("login-screen").style.display = "none";
   if (getActiveTabId() === "practice" && !assignedPracticeState) {
     showTab("home", { skipHistory: true, deferLoad: true });
@@ -5146,8 +5160,6 @@ function escapeHtmlForPointRank(text) {
   <script src="station-library.js?v=20261127-direct-search-1"></script>
 
   <script>
-    // Deliberately off on the review branch. Enable only after authenticated API/UAT approval.
-    const STUDENT_ETYMOLOGY_ENABLED = false;
     let studentEtymologyAssets;
     function loadStudentEtymologyAssets() {
       if (studentEtymologyAssets) return studentEtymologyAssets;
@@ -5173,7 +5185,7 @@ function escapeHtmlForPointRank(text) {
     }
 
     async function openStudentEtymology() {
-      if (!STUDENT_ETYMOLOGY_ENABLED || !currentUser?.token) return;
+      if (!canReadStudentEtymology(currentUser)) return;
       const sessionEpoch = studentSessionEpoch;
       try {
         await loadStudentEtymologyAssets();
@@ -5181,12 +5193,11 @@ function escapeHtmlForPointRank(text) {
         if (sessionEpoch === studentSessionEpoch) alert('어원 클래스를 불러오지 못했습니다. 다시 시도해 주세요.');
         return;
       }
-      if (sessionEpoch !== studentSessionEpoch || !currentUser?.token || !window.AllbarunEtymology) return;
+      if (sessionEpoch !== studentSessionEpoch || !canReadStudentEtymology(currentUser) || !window.AllbarunEtymology) return;
       closeFullMenu();
-      if(!window.__abEtyReader){window.__abEtyReader=AllbarunEtymology.mount(document.body,{authorized:()=>Boolean(currentUser?.token),request:p=>apiGet(p)});}
+      if(!window.__abEtyReader){window.__abEtyReader=AllbarunEtymology.mount(document.body,{authorized:()=>canReadStudentEtymology(currentUser),request:p=>apiGet(p, API_LONG_TIMEOUT_MS)});}
       window.__abEtyReader.open();
     }
-    if(STUDENT_ETYMOLOGY_ENABLED){document.getElementById('student-ety-menu').hidden=false;document.getElementById('student-ety-home').hidden=false;}
   </script>
   <script defer src="app-auto-update.js?v=20261018.2"></script>
 </body>
