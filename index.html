@@ -146,6 +146,7 @@
         <button onclick="goTabFromFullMenu('favorites')"><span>⭐</span><b>중요단어</b></button>
         <button onclick="goTabFromFullMenu('point')"><span>🎯</span><b>포인트</b></button>
         <button onclick="goTabFromFullMenu('pointRank')"><span>🏆</span><b>랭킹</b></button>
+        <button hidden id="student-ety-menu" onclick="openStudentEtymology()"><span>📖</span><b>어원 클래스</b></button>
       </div>
     </div>
   </div>
@@ -206,6 +207,7 @@
         <div class="card empty-card">공지사항을 확인하고 있어요.</div>
       </div>
     </div>
+    <div id="student-ety-home" class="ety-home-entry" hidden><h2>시사·역사 어원 10분 클래스</h2><p>단어의 역사부터 수능 독해까지. 선택형 자율학습입니다.</p><button type="button" onclick="openStudentEtymology()">어원 클래스 열기</button></div>
     <div class="home-learning-panel">
       <div class="home-panel-header">
         <div><div class="home-panel-kicker">다음 수업까지</div><h2>무엇을 준비할까요?</h2></div>
@@ -533,6 +535,7 @@
     const SHEET_URL = "https://script.google.com/macros/s/AKfycbxLW0buCbPNwp4RPYZo4rq5tgP8OgPmdOKc0nzuOiA0HtFG8-Qzyq_kcK5FV4fzL372fg/exec";
 
 
+    const STUDENT_ETYMOLOGY_ENABLED = true;
     const API_TIMEOUT_MS = 15000;
     const API_LONG_TIMEOUT_MS = 90000;
 
@@ -1280,6 +1283,8 @@ async function loadHomeContent(forceRefresh = false) {
 
 
     function resetUserScopedState() {
+      globalThis.window?.__abEtyReader?.reset();
+      globalThis.window?.syncStudentEtymologyEntries?.(null);
       if (typeof AdminClassSchedule !== "undefined") AdminClassSchedule.reset();
       if (typeof StaffSchedulePreview !== "undefined") StaffSchedulePreview.reset();
       studentSessionEpoch += 1;
@@ -1424,7 +1429,19 @@ async function loadHomeContent(forceRefresh = false) {
       }
     }
 
+    function canReadStudentEtymology(user) {
+      return STUDENT_ETYMOLOGY_ENABLED && Boolean(user?.token) &&
+        ['student', 'teacher', 'admin'].includes(String(user.role).toLowerCase());
+    }
+
+    function syncStudentEtymologyEntries(user = currentUser) {
+      const visible = canReadStudentEtymology(user);
+      document.getElementById('student-ety-menu').hidden = !visible;
+      document.getElementById('student-ety-home').hidden = !visible;
+    }
+
     function afterLogin() {
+  globalThis.window?.syncStudentEtymologyEntries?.();
   document.getElementById("login-screen").style.display = "none";
   if (getActiveTabId() === "practice" && !assignedPracticeState) {
     showTab("home", { skipHistory: true, deferLoad: true });
@@ -1844,6 +1861,11 @@ updateAppBackButton();
      }
 
     function goBackInApp(options = {}) {
+      const etymologyReader = globalThis.window?.__abEtyReader;
+      if (etymologyReader?.dialog.open) {
+        etymologyReader.close();
+        return;
+      }
       const fullMenu = document.getElementById("full-menu-screen");
       if (fullMenu && fullMenu.style.display === "flex") {
         closeFullMenu();
@@ -5137,6 +5159,46 @@ function escapeHtmlForPointRank(text) {
   <script src="admin-school-scope-preview.js"></script>
   <script src="station-library.js?v=20261127-direct-search-1"></script>
 
+  <script>
+    let studentEtymologyAssets;
+    function loadStudentEtymologyAssets() {
+      if (studentEtymologyAssets) return studentEtymologyAssets;
+      const stylesheet = document.createElement('link');
+      stylesheet.rel = 'stylesheet';
+      stylesheet.href = 'student-etymology.css?v=20261207-candidate1';
+      const script = document.createElement('script');
+      script.src = 'student-etymology.js?v=20261207-candidate1';
+      function load(asset) {
+        return new Promise((resolve, reject) => {
+          asset.onload = resolve;
+          asset.onerror = reject;
+          document.head.append(asset);
+        });
+      }
+      studentEtymologyAssets = Promise.all([load(stylesheet), load(script)]).catch(error => {
+        stylesheet.remove();
+        script.remove();
+        studentEtymologyAssets = undefined;
+        throw error;
+      });
+      return studentEtymologyAssets;
+    }
+
+    async function openStudentEtymology() {
+      if (!canReadStudentEtymology(currentUser)) return;
+      const sessionEpoch = studentSessionEpoch;
+      try {
+        await loadStudentEtymologyAssets();
+      } catch {
+        if (sessionEpoch === studentSessionEpoch) alert('어원 클래스를 불러오지 못했습니다. 다시 시도해 주세요.');
+        return;
+      }
+      if (sessionEpoch !== studentSessionEpoch || !canReadStudentEtymology(currentUser) || !window.AllbarunEtymology) return;
+      closeFullMenu();
+      if(!window.__abEtyReader){window.__abEtyReader=AllbarunEtymology.mount(document.body,{authorized:()=>canReadStudentEtymology(currentUser),request:p=>apiGet(p, API_LONG_TIMEOUT_MS)});}
+      window.__abEtyReader.open();
+    }
+  </script>
   <script defer src="app-auto-update.js?v=20261018.2"></script>
 </body>
 </html>

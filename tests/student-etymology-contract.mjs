@@ -1,0 +1,25 @@
+// Synthetic-only. No account, token, private data, or live API.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const script=readFileSync(new URL('../student-etymology.js',import.meta.url),'utf8');
+const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const css=readFileSync(new URL('../student-etymology.css',import.meta.url),'utf8');
+const sandbox={window:{}};
+runInNewContext(script,sandbox);
+const reader=sandbox.window.AllbarunEtymology;
+const row={date:'2026-12-07',day:'DAY014',word:'sample'};
+const roles=['cover','intro','story','meaning','diagram','nuance','application','quiz'];
+const fixture=()=>({schema:'allbarun-etym-student-v1',...row,theme:'Synthetic theme',slides:roles.map(role=>({role,chapter:'Chapter',title:'Synthetic title',keyword:'WORD',body:'Synthetic body',caption:'Synthetic illustration'})),quiz:[0,1,2].map(i=>({question:'Synthetic question '+i,options:['A','B','C'],answer_index:i,explanation:'Synthetic explanation'})),sources:'Synthetic source'});
+test('reader accepts the isolated 8-card and 3-quiz contract',()=>assert.equal(reader.validLesson(fixture(),row),true));
+test('wrong identifier or schema cannot enter reader',()=>{for(const patch of [{date:'2026-12-08'},{day:'DAY015'},{word:'other'},{schema:'other'}])assert.equal(reader.validLesson({...fixture(),...patch},row),false);});
+test('rejects malformed roles and missing quizzes',()=>{let d=fixture();d.slides.reverse();assert.equal(reader.validLesson(d,row),false);d=fixture();d.quiz.pop();assert.equal(reader.validLesson(d,row),false);});
+test('rejects invalid quiz index',()=>{const d=fixture();d.quiz[1].answer_index=4;assert.equal(reader.validLesson(d,row),false);});
+test('rejects explicit teacher instructions',()=>{const d=fixture();d.slides[7].body='강사용 안내';assert.equal(reader.validLesson(d,row),false);});
+test('rejects raw SVG and externally hosted images',()=>{for(const url of ['data:image/svg+xml;base64,PHN2Zz4=','https://example.com/image.png','javascript:alert(1)']){const d=fixture();d.slides[0].image=url;assert.equal(reader.validLesson(d,row),false);}});
+test('rejects even PNG reference on disallowed slide',()=>{const d=fixture();d.slides[7].image='data:image/png;base64,iVBORw0KGgoAAAA=';assert.equal(reader.validLesson(d,row),false);});
+test('only read-only actions, no raw HTML insertion or persistent storage',()=>{const actions=[...script.matchAll(/action:'([^']+)'/g)].map(x=>x[1]).sort();assert.deepEqual(actions,['getEtymologyCatalog','getEtymologyLesson']);assert.doesNotMatch(script,/\b(?:innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|apiPost)\b/);});
+test('entry is visible only for signed-in student, teacher and administrator roles',()=>{assert.match(html,/const STUDENT_ETYMOLOGY_ENABLED = true;/);assert.match(html,/<button hidden id="student-ety-menu"/);assert.match(html,/<div id="student-ety-home"[^>]+hidden>/);assert.match(css,/#student-ety-home\[hidden\],#student-ety-menu\[hidden\]\{display:none!important\}/);const roleCheck = html.slice(html.indexOf('function canReadStudentEtymology'), html.indexOf('function syncStudentEtymologyEntries'));const eligible=runInNewContext('const STUDENT_ETYMOLOGY_ENABLED = true;'+roleCheck+';canReadStudentEtymology');for(const role of ['student','teacher','admin','ADMIN'])assert.equal(eligible({role,token:'test'}),true);for(const account of [null,{role:'guest',token:'test'},{role:'admin'}])assert.equal(eligible(account),false);});
+test('integration uses existing authentication, long read timeout and session reset',()=>{assert.match(html,/authorized:\(\)=>canReadStudentEtymology\(currentUser\),request:p=>apiGet\(p, API_LONG_TIMEOUT_MS\)/);assert.match(html,/function resetUserScopedState\(\) \{\s*globalThis\.window\?\.__abEtyReader\?\.reset\(\);\s*globalThis\.window\?\.syncStudentEtymologyEntries\?\.\(null\)/);assert.match(html,/if \(etymologyReader\?\.dialog\.open\)/);assert.match(html,/sessionEpoch !== studentSessionEpoch \|\| !canReadStudentEtymology\(currentUser\)/);});
+test('reader assets load on demand and stay out of the PWA shell preload',()=>{assert.doesNotMatch(html,/<(?:script|link)\b[^>]*(?:src|href)="student-etymology\./);assert.match(html,/await loadStudentEtymologyAssets\(\);/);});
