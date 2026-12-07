@@ -23,3 +23,28 @@ test('only read-only actions, no raw HTML insertion or persistent storage',()=>{
 test('entry is visible only for signed-in student, teacher and administrator roles',()=>{assert.match(html,/const STUDENT_ETYMOLOGY_ENABLED = true;/);assert.match(html,/<button hidden id="student-ety-menu"/);assert.match(html,/<div id="student-ety-home"[^>]+hidden>/);assert.match(css,/#student-ety-home\[hidden\],#student-ety-menu\[hidden\]\{display:none!important\}/);const roleCheck = html.slice(html.indexOf('function canReadStudentEtymology'), html.indexOf('function syncStudentEtymologyEntries'));const eligible=runInNewContext('const STUDENT_ETYMOLOGY_ENABLED = true;'+roleCheck+';canReadStudentEtymology');for(const role of ['student','teacher','admin','ADMIN'])assert.equal(eligible({role,token:'test'}),true);for(const account of [null,{role:'guest',token:'test'},{role:'admin'}])assert.equal(eligible(account),false);});
 test('integration uses existing authentication, long read timeout and session reset',()=>{assert.match(html,/authorized:\(\)=>canReadStudentEtymology\(currentUser\),request:p=>apiGet\(p, API_LONG_TIMEOUT_MS\)/);assert.match(html,/function resetUserScopedState\(\) \{\s*globalThis\.window\?\.__abEtyReader\?\.reset\(\);\s*globalThis\.window\?\.syncStudentEtymologyEntries\?\.\(null\)/);assert.match(html,/if \(etymologyReader\?\.dialog\.open\)/);assert.match(html,/sessionEpoch !== studentSessionEpoch \|\| !canReadStudentEtymology\(currentUser\)/);});
 test('reader assets load on demand and stay out of the PWA shell preload',()=>{assert.doesNotMatch(html,/<(?:script|link)\b[^>]*(?:src|href)="student-etymology\./);assert.match(html,/await loadStudentEtymologyAssets\(\);/);});
+
+test('card swipes honor direction and ignore scrolls, controls, and cancelled gestures', () => {
+  const moves = [];
+  const handlers = {};
+  const start = script.indexOf('function enableCardSwipe');
+  const end = script.indexOf('function card()', start);
+  const bind = runInNewContext(script.slice(start,end)+';enableCardSwipe', {moveCard: direction => moves.push(direction)});
+  bind({addEventListener: (name, handler, settings) => {
+    assert.equal(settings.passive, true);
+    handlers[name] = handler;
+  }});
+  const touch = (clientX, clientY, identifier=1) => ({clientX,clientY,identifier});
+  const begin = (control=false) => handlers.touchstart({target:{closest:()=>control},touches:[touch(120,100)]});
+  const finish = (x,y) => handlers.touchend({touches:[],changedTouches:[touch(x,y)]});
+  begin(); finish(35,105);
+  begin(); finish(205,95);
+  begin(); finish(78,101);
+  begin(); finish(42,190);
+  begin(true); finish(10,100);
+  begin(); handlers.touchcancel(); finish(35,105);
+  assert.deepEqual(moves,[1,-1]);
+  assert.match(script,/prev=btn\('이전',\(\)=>moveCard\(-1\)\)/);
+  assert.match(script,/next=btn\(page===7\?'강의 목록':'다음',\(\)=>\{if\(page<7\)moveCard\(1\)/);
+  assert.match(css,/touch-action:pan-y pinch-zoom/);
+});
