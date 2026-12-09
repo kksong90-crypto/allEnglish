@@ -4982,7 +4982,10 @@ function createStudentSelectedSectionLoader({readSection,currentSession}){
 
 
     }
+    let studentShellInitialized = false;
     window.onload = () => {
+  if (studentShellInitialized) return;
+  studentShellInitialized = true;
   loadHomeTextFromCache();
   initAppBackHandling();
   restoreLogin();
@@ -4990,6 +4993,7 @@ function createStudentSelectedSectionLoader({readSection,currentSession}){
   // The shell is usable immediately; each network-backed panel owns its loading state.
   document.getElementById("loader").classList.add("hidden");
 };
+    document.addEventListener("DOMContentLoaded", window.onload, {once:true});
 
     let pointRankingLoaded = false;
 let pointRankingMode = "current";
