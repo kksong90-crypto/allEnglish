@@ -9,20 +9,55 @@
  function validLesson(d,row){return !!(d&&d.schema==='allbarun-etym-student-v1'&&d.day===row.day&&d.date===row.date&&String(d.word).toLowerCase()===row.word.toLowerCase()&&validText(d.theme,1000)&&Array.isArray(d.slides)&&d.slides.length===8&&d.slides.every((s,i)=>s&&s.role===roles[i]&&['chapter','title','keyword','body','caption'].every(k=>validText(s[k]))&&(!s.image||((i===0||i===2||i===4)&&s.image.length<=3000000&&imagePattern.test(s.image)))&&(!s.image_alt||validText(s.image_alt,1000)))&&Array.isArray(d.quiz)&&d.quiz.length===3&&d.quiz.every(q=>q&&validText(q.question)&&validText(q.explanation)&&Array.isArray(q.options)&&q.options.length>=2&&q.options.length<=5&&q.options.every(o=>validText(o,1000))&&Number.isInteger(q.answer_index)&&q.answer_index>=0&&q.answer_index<q.options.length)&&validText(d.sources,30000));}
  function mount(root,options){
   if(!root||typeof options.request!=='function'||typeof options.authorized!=='function')throw Error('ETYMOLOGY_CONFIG');
+  const catalogTtl = 60_000;
+  let cachedCatalog = null, catalogRequest = null;
   let gen=0,lesson=null,rows=[],page=0,answers=[],graded=false,lastFocus=null;
   function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
   function btn(txt,fn,cls){const b=el('button',cls||'ety-btn',txt);b.type='button';b.addEventListener('click',fn);return b;}
   const dialog=el('dialog','ety-reader');dialog.setAttribute('aria-labelledby','ety-heading');
-  const shell=el('div','ety-shell'),head=el('header','ety-header'),title=el('h2','', '시사·역사 어원 10분 클래스');title.id='ety-heading';
+  const shell=el('div','ety-shell'),head=el('header','ety-header'),title=el('h2','', '어원 10분 클래스');title.id='ety-heading';
   const closeBtn=btn('닫기',close,'ety-close');head.append(title,closeBtn);const main=el('div','ety-main');main.setAttribute('aria-live','polite');shell.append(head,main);dialog.append(shell);root.append(dialog);
   function active(g){return g===gen&&dialog.open&&options.authorized();}
-  function reset(){gen++;lesson=null;rows=[];answers=[];graded=false;page=0;main.replaceChildren();if(dialog.open)dialog.close();lastFocus=null;}
-  function close(){const f=lastFocus;reset();if(f&&f.isConnected)f.focus();}
+  function clearView(){gen++;lesson=null;rows=[];answers=[];graded=false;page=0;main.replaceChildren();if(dialog.open)dialog.close();lastFocus=null;}
+  function reset(){cachedCatalog=null;catalogRequest=null;clearView();}
+  function close(){const f=lastFocus;clearView();if(f&&f.isConnected)f.focus();}
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
   function message(text,retry){main.replaceChildren(el('p','ety-status',text));if(retry)main.append(btn('다시 시도',retry));}
-  async function open(){if(!options.authorized())return;lastFocus=document.activeElement;if(!dialog.open)dialog.showModal();await loadCatalog();}
-  async function loadCatalog(){const g=++gen;lesson=null;message('강의 목록을 확인하고 있어요.');try{const r=await options.request({action:'getEtymologyCatalog'});if(!active(g))return;if(!r||!r.success||!Array.isArray(r.lessons))throw Error('catalog');rows=r.lessons.filter(x=>x&&typeof x.file==='string'&&keyPattern.test(x.file)&&/^DAY\d{3}$/.test(x.day)&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)&&validText(x.word,70)&&x.file.toLowerCase().startsWith((x.date+'_'+x.day+'_'+x.word+'.student.json').toLowerCase())&&(!x.title||validText(x.title,300))).sort((a,b)=>b.date.localeCompare(a.date));catalog();}catch(e){if(active(g))message('강의 목록을 불러오지 못했어요. 기존 학습 기능은 그대로 사용할 수 있습니다.',loadCatalog);}}
-  function catalog(){lesson=null;main.replaceChildren();const lead=el('div','ety-intro');lead.append(el('p','ety-kicker','ALL바른 · 자율학습'),el('h3','','단어의 역사를 읽는 10분'),el('p','','어원, 역사, 수능 독해와 확인 문제를 한 번에.'));main.append(lead);const search=el('input','ety-search');search.type='search';search.placeholder='단어 또는 DAY 검색';search.setAttribute('aria-label','강의 검색');const list=el('div','ety-list');main.append(search,list);function draw(){list.replaceChildren();const term=search.value.trim().toLowerCase(),hits=rows.filter(r=>[r.word,r.day,r.date,r.title||''].join(' ').toLowerCase().includes(term));if(!hits.length)list.append(el('p','ety-status','표시할 강의가 없습니다.'));hits.forEach((r,i)=>{const b=btn('',()=>loadLesson(r),'ety-row');b.append(el('span','ety-day',r.day),el('span','ety-word',r.word.toUpperCase()),el('span','ety-row-meta',(r.title?r.title+' · ':'')+r.date));if(!term&&i===0)b.append(el('span','ety-latest','최신 강의'));list.append(b);});}search.addEventListener('input',draw);draw();}
+  async function open(){if(!options.authorized())return;lastFocus=document.activeElement;if(!dialog.open)dialog.showModal();channels();}
+  function channels() {
+    gen++;lesson=null;main.replaceChildren(el('h3','','채널 선택'));dialog.scrollTop=0;
+    const list=el('div','ety-list');
+    list.append(btn('시사·역사 어원',loadCatalog),btn('지식의 어원',knowledge));
+    main.append(list);
+  }
+  function knowledge() {
+    gen++;lesson=null;main.replaceChildren(btn('← 채널 선택',channels,'ety-link'),el('h3','','지식의 어원'),el('p','ety-status','공개된 강의가 아직 없습니다.'));
+    dialog.scrollTop=0;
+  }
+  function fetchCatalog() {
+    if (catalogRequest) return catalogRequest;
+    const pending = Promise.resolve().then(()=>options.request({action:'getEtymologyCatalog'})).then(r=>{
+      if(!r||!r.success||!Array.isArray(r.lessons))throw Error('catalog');
+      const items=r.lessons.filter(x=>x&&typeof x.file==='string'&&keyPattern.test(x.file)&&/^DAY\d{3}$/.test(x.day)&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)&&validText(x.word,70)&&x.file.toLowerCase().startsWith((x.date+'_'+x.day+'_'+x.word+'.student.json').toLowerCase())&&(!x.title||validText(x.title,300))).sort((a,b)=>b.date.localeCompare(a.date));
+      if (catalogRequest===pending && options.authorized()) cachedCatalog={items,time:Date.now()};
+      return items;
+    }).finally(()=>{if(catalogRequest===pending)catalogRequest=null;});
+    catalogRequest=pending;
+    return pending;
+  }
+  async function loadCatalog() {
+    const g=++gen;lesson=null;
+    if(cachedCatalog && Date.now()-cachedCatalog.time<catalogTtl){rows=cachedCatalog.items;catalog();return;}
+    message('강의 목록을 확인하고 있어요.');
+    main.prepend(btn('← 채널 선택',channels,'ety-link'));
+    try {
+      const items=await fetchCatalog();
+      if(active(g)){rows=items;catalog();}
+    } catch(e) {
+      if(active(g)){message('강의 목록을 불러오지 못했어요.',loadCatalog);main.prepend(btn('← 채널 선택',channels,'ety-link'));}
+    }
+  }
+  function catalog(){lesson=null;main.replaceChildren(btn('← 채널 선택',channels,'ety-link'));dialog.scrollTop=0;const lead=el('div','ety-intro');lead.append(el('p','ety-kicker','ALL바른 · 자율학습'),el('h3','','시사·역사 어원'),el('p','','어원, 역사, 수능 독해와 확인 문제를 한 번에.'));main.append(lead);const search=el('input','ety-search');search.type='search';search.placeholder='단어 또는 DAY 검색';search.setAttribute('aria-label','강의 검색');const list=el('div','ety-list');main.append(search,list);function draw(){list.replaceChildren();const term=search.value.trim().toLowerCase(),hits=rows.filter(r=>[r.word,r.day,r.date,r.title||''].join(' ').toLowerCase().includes(term));if(!hits.length)list.append(el('p','ety-status','표시할 강의가 없습니다.'));hits.forEach((r,i)=>{const b=btn('',()=>loadLesson(r),'ety-row');b.append(el('span','ety-day',r.day),el('span','ety-word',r.word.toUpperCase()),el('span','ety-row-meta',(r.title?r.title+' · ':'')+r.date));if(!term&&i===0)b.append(el('span','ety-latest','최신 강의'));list.append(b);});}search.addEventListener('input',draw);draw();}
   async function loadLesson(row){const g=++gen;message('강의를 불러오고 있어요.');try{const r=await options.request({action:'getEtymologyLesson',file:row.file});if(!active(g))return;if(!r||!r.success||!validLesson(r.lesson,row))throw Error('invalid lesson');lesson=r.lesson;page=0;answers=Array(3).fill(-1);graded=false;card();}catch(e){if(active(g)){message('강의가 검증되지 않았거나 아직 준비 중입니다.',()=>loadLesson(row));main.append(btn('목록으로',catalog));}}}
   function moveCard(direction) {
     const next = page + direction;
