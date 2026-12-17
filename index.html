@@ -2104,7 +2104,7 @@ function scheduleTransientError(error) {
   return error?.name === 'AbortError' || /Failed to fetch|NetworkError|Load failed|서버 응답 오류: 5\d\d/i.test(message);
 }
 
-async function fetchMyLearningSchedule(range = "week", forceRefresh = false) {
+async function fetchMyLearningSchedule(range = "week", forceRefresh = false, lessonOnly = false) {
   const normalized = normalizeScheduleRange(range);
   const today = getTodayString();
   const params = {
@@ -2124,7 +2124,7 @@ async function fetchMyLearningSchedule(range = "week", forceRefresh = false) {
       if (!result || !result.success) throw new Error(result?.message || "내 학습일정을 불러오지 못했습니다.");
       result.range = normalizeScheduleRange(result.range || normalized);
       const clean = sanitizeFuturePreparationSchedule(result, today);
-      return typeof PlanScopePresentation === "undefined" ? clean : await PlanScopePresentation.enrich(
+      return lessonOnly || typeof PlanScopePresentation === "undefined" ? clean : await PlanScopePresentation.enrich(
         clean, currentUser, () => apiGet({ action: "getVocaCatalog" }));
     } catch (error) {
       lastError = error;
@@ -2868,35 +2868,39 @@ function renderHomeVocabTask(item, testDay = null) {
     (connected ? '<button class="home-panel-action" type="button" data-test-plan-id="' + escapeHtml(planId) +
       '" data-slot-key="' + escapeHtml(String(item.slotKey || '')) + '" data-personal-scope-fingerprint="' + escapeHtml(String(item.personalScopeFingerprint || '')) + '" onclick="startAssignedVocaPractice(this.dataset.testPlanId,this,this.dataset.slotKey,this.dataset.personalScopeFingerprint)">이 시험범위 연습하기</button>' : '') + '</article>';
 }
-function renderHomeLearningPreview(payload, vocabPayload = null) {
-  const target = document.getElementById("home-learning-content");
+function renderHomeLearningPreview(payload, lessonOnly = false) {
+  const target = document.getElementById(lessonOnly ? "home-other-preparation" : "home-learning-content");
   if (!target) return;
   const futurePayload = sanitizeFuturePreparationSchedule(payload || {});
   const day = futurePayload.nextPlan || (futurePayload.visibleDays || [])[0] ||
     (futurePayload.days || []).find(item => item.hasPlan || item.closed) || null;
   target.setAttribute("aria-busy", "false");
   if (!day) {
-    if (vocabPayload) { renderHomeVocabPreparation(vocabPayload); const other=document.getElementById('home-other-preparation'); if(other) other.textContent='다음 수업의 듣기·퀴즈·과제 안내가 아직 없습니다.'; return; }
+    if (lessonOnly) { target.textContent='다음 수업의 듣기·퀴즈·과제 안내가 아직 없습니다.'; return; }
     target.innerHTML = '<div class="home-preparation-state"><b>다음 수업 계획이 아직 없어요.</b><p>새 계획이 등록되면 여기에 표시됩니다.</p><button class="home-panel-action" type="button" onclick="loadHomeLearningPreview(true)">다시 확인</button></div>';
     return;
   }
   const date = day.displayDate || day.date || "";
   const tasks = [];
-  // The next lesson can have no test. Find the earliest published vocabulary
-  // scope independently, keeping all assignments on that date and each slot key.
-  const vocabSchedule = vocabPayload ? sanitizeFuturePreparationSchedule(vocabPayload) : futurePayload;
-  const examDay = [vocabSchedule.nextPlan, ...vocabSchedule.days, ...vocabSchedule.visibleDays].filter(Boolean)
-    .filter(candidate => !candidate.closed && !candidate.personalDayOff && candidate.vocab?.length)
-    .sort((left, right) => left.date.localeCompare(right.date))[0];
-  const vocab = examDay?.vocab || [];
   if (day.closed) tasks.push('<article class="home-task"><h3>' + escapeHtml(day.closure?.type || "휴원") + '</h3><p>' + escapeHtml(day.closure?.memo || "이번 날짜에는 수업이 없습니다.") + '</p></article>');
-  if (vocab.length) tasks.push(vocab.map(item => renderHomeVocabTask(item, examDay)).join(""));
-  else if (!day.closed) tasks.push('<article class="home-task"><h3>단어 시험</h3><p class="home-task-note">' +
-    (!vocabPayload && day.preparationStatus?.vocab === "EXEMPT" ? "이번 수업 단어시험 없음" : "단어 범위 안내가 아직 없습니다.") + '</p></article>');
-  const listening = formatListeningScheduleText(day.listening);
-  const listeningEmpty = day.preparationStatus?.listening === "EXEMPT" ? "듣기 면제" :
-    day.preparationStatus?.listening === "SKIPPED" ? "이번 수업 듣기 과제 없음" : "현재 등록된 듣기 안내가 없습니다.";
-  tasks.push('<article class="home-task"><h3>듣기 숙제</h3><p' + (listening ? '' : ' class="home-task-note"') + '>' + escapeHtml(listening || listeningEmpty) + '</p></article>');
+  if (!lessonOnly) {
+    // The next lesson can have no test. Find the earliest published vocabulary
+    // scope independently, keeping all assignments on that date and each slot key.
+    const vocabSchedule = futurePayload;
+    const examDay = [vocabSchedule.nextPlan, ...vocabSchedule.days, ...vocabSchedule.visibleDays].filter(Boolean)
+      .filter(candidate => !candidate.closed && !candidate.personalDayOff && candidate.vocab?.length)
+      .sort((left, right) => left.date.localeCompare(right.date))[0];
+    const vocab = examDay?.vocab || [];
+    if (vocab.length) tasks.push(vocab.map(item => renderHomeVocabTask(item, examDay)).join(""));
+    else if (!day.closed) tasks.push('<article class="home-task"><h3>단어 시험</h3><p class="home-task-note">' +
+      (day.preparationStatus?.vocab === "EXEMPT" ? "이번 수업 단어시험 없음" : "단어 범위 안내가 아직 없습니다.") + '</p></article>');
+  }
+  if (day.preparationStatus?.listening !== "EXEMPT") {
+    const skipped = day.preparationStatus?.listening === "SKIPPED";
+    const listening = skipped ? "" : formatListeningScheduleText(day.listening);
+    const note = skipped ? "이번 수업 듣기 과제 없음" : "현재 등록된 듣기 안내가 없습니다.";
+    tasks.push('<article class="home-task"><h3>듣기 숙제</h3><p' + (listening ? '' : ' class="home-task-note"') + '>' + escapeHtml(listening || note) + '</p></article>');
+  }
   for (const [label,value] of [["Quiz",!day.closed&&day.quiz?.scope],["숙제",!day.closed&&day.homework?.public!==false&&day.homework?.text],["수업 TEST",!day.closed&&day.lessonTest?.scope],["수업 안내",day.notice]]) {
     if (value) tasks.push('<article class="home-task"><h3>' + label + '</h3><p>' + escapeHtml(value) + '</p></article>');
   }
@@ -2935,36 +2939,31 @@ function renderHomeVocabPreparation(payload) {
   target.innerHTML = directPreparedEntryButton()+'<div id="home-vocab-preparation">' + (day
     ? day.vocab.map(item=>renderHomeVocabTask(item,day)).join('')
     : '<article class="home-task"><h3>단어 시험</h3><p>예정된 단어 범위 안내가 아직 없습니다.</p></article>') +
-    '</div><div id="home-other-preparation"><p>듣기·퀴즈·과제 안내는 아직 확인하지 않았어요.</p><button id="home-other-preparation-load" type="button" class="home-panel-action">듣기·과제 등 수업 준비 확인</button></div>';
+    '</div><div id="home-other-preparation" aria-live="polite" aria-busy="true"><p>듣기·과제를 확인하고 있어요…</p></div>';
 }
-function bindHomeLessonPreparation(payload, forceRefresh, isCurrent) {
-  const button = document.getElementById('home-other-preparation-load');
-  if (!button) return;
-  let pending = false;
-  const current = () => isCurrent() && getActiveTabId() === 'home';
-  button.onclick = async () => {
-    if (pending || !current()) return;
-    pending = true;
-    button.disabled = true;
-    button.textContent = '수업 준비를 확인하고 있어요…';
-    await completeHomePreparation(payload, forceRefresh, current);
-    // A later click must always recheck the server; only simultaneous clicks share work.
-    pending = false;
-    if (current()) { button.disabled = false; button.textContent = '듣기·과제 등 수업 준비 확인'; }
-  };
-}
-async function completeHomePreparation(payload, forceRefresh, isCurrent) {
-  try {
-    const full = await fetchMyLearningSchedule('upcoming',forceRefresh);
-    if (!isCurrent()) return;
-    // A fuller lesson response must not replace the independently selected test date.
-    renderHomeLearningPreview(full,payload);
-  } catch (_) {
-    if (!isCurrent()) return;
-    const other = document.getElementById('home-other-preparation');
-    if (other) other.innerHTML = '듣기·퀴즈·과제 안내를 지금은 확인하지 못했어요. <button id="home-other-preparation-load" type="button" class="home-panel-action">다시 확인</button>';
-    bindHomeLessonPreparation(payload, true, isCurrent);
+function queueHomeLesson(isCurrent) {
+  const other = document.getElementById('home-other-preparation');
+  const current = () => other && isCurrent() && getActiveTabId() === 'home' &&
+    document.visibilityState !== 'hidden' && other === document.getElementById('home-other-preparation');
+  async function read() {
+    if (!current()) return;
+    if (directPreparedEntryPending) { setTimeout(read, 350); return; }
+    other.setAttribute('aria-busy','true');
+    other.textContent = '듣기·과제를 확인하고 있어요…';
+    try {
+      // Only the lesson panel may change. Keep verified slots, dates and focus intact.
+      const lesson = await fetchMyLearningSchedule('upcoming', true, true);
+      if (current()) renderHomeLearningPreview(lesson, true);
+    } catch (_) {
+      if (!current()) return;
+      other.setAttribute('aria-busy','false');
+      other.innerHTML = '듣기·과제를 확인하지 못했어요. <button id="home-lesson-retry" type="button" class="home-panel-action">다시 확인</button>';
+      const retry = document.getElementById('home-lesson-retry');
+      if (retry) retry.onclick = () => { retry.onclick = null; void read(); };
+    }
   }
+  // Give an immediate practice click priority over the background schedule read.
+  setTimeout(read, 350);
 }
 async function loadHomeLearningPreview(forceRefresh = false) {
   if (!currentUser || !currentUser.token) return;
@@ -2987,7 +2986,7 @@ async function loadHomeLearningPreview(forceRefresh = false) {
       if (!isCurrent()) return;
       if (vocab) {
         renderHomeVocabPreparation(vocab);
-        bindHomeLessonPreparation(vocab,forceRefresh,isCurrent);
+        queueHomeLesson(isCurrent);
         return;
       }
     }
