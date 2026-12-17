@@ -16,7 +16,7 @@ for (const file of files) {
   check(/if \(!data\?\.published \|\| !data\.report\)/.test(html), `${file}: publication gate`);
   check(/ScoreReportHistory\.PUBLISHED/.test(html) === false, `${file}: internal table name hidden from UI`);
   check(/PDF로 저장·인쇄/.test(html) && /window\.open\('', '_blank'\)/.test(html), `${file}: browser PDF without Drive link`);
-  check(/tabId === "report"[\s\S]*?loadMyScoreReport\(false\)/.test(html), `${file}: lazy tab load`);
+  check(/tabId === "report"[\s\S]*?loadMyScoreReport\(true\)/.test(html), `${file}: lazy tab load`);
   check(/예상 범위와 목표는 과거 기록 기반 참고치/.test(html), `${file}: forecast disclaimer`);
 }
 
