@@ -1462,12 +1462,12 @@ async function loadHomeContent(forceRefresh = false) {
       if (epoch !== studentSessionEpoch || !currentUser?.token) return;
       if (directPreparedEntryPending) { setTimeout(loadHomeAfterEntry, 150); return; }
       if (getActiveTabId() === 'home') loadHomeLearningPreview(false);
-    }, 1200);
+    }, 0);
     setTimeout(function loadContentAfterEntry() {
       if (epoch !== studentSessionEpoch || !currentUser?.token) return;
       if (directPreparedEntryPending) { setTimeout(loadContentAfterEntry, 150); return; }
       if (getActiveTabId() === 'home') loadHomeContent(true);
-    }, 1250);
+    }, 0);
   } else {
     if (getActiveTabId() !== 'exam') loadHomeLearningPreview(false);
     loadHomeContent(true);
