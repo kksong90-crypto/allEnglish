@@ -1,5 +1,5 @@
 'use strict';
-const APP={version:'8.2.16',apiKey:'allbarun.rec.apiUrl',tokenKey:'allbarun.rec.token',targetDate:'',data:null,loading:false,saving:new Set(),lastLoaded:0};
+const APP={version:'8.2.17',apiKey:'allbarun.rec.apiUrl',tokenKey:'allbarun.rec.token',targetDate:'',data:null,loading:false,saving:new Set(),lastLoaded:0};
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 function toast(message){const node=$('toast');node.textContent=message;node.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>node.classList.remove('show'),2600)}
@@ -160,6 +160,16 @@ async function saveOne(input, classId, studentId) {
   await sendQueuedRecordingSave(payload, input);
 }
 
+// A concurrent write blocks dashboard reads. The last writer owns the refresh.
+let refreshAfterWrites = false;
+async function finishRecordingWrite(key, refresh) {
+  APP.saving.delete(key);
+  if (refresh) refreshAfterWrites = true;
+  if (APP.saving.size || !refreshAfterWrites) return;
+  refreshAfterWrites = false;
+  await loadData(true, APP.targetDate);
+}
+
 async function sendQueuedRecordingSave(payload, input) {
   const {classId, studentId, requestId:id} = payload;
   const key = classId+'|'+studentId;
@@ -221,15 +231,14 @@ async function sendQueuedRecordingSave(payload, input) {
       queueRetryAt.set(id, Date.now()+delay);
     }
   } finally {
-    APP.saving.delete(key);
     const pending = queuedRecordingSaves().some(item => item.requestId === id);
     if (input?.isConnected) input.disabled = pending || !student?.canCheck || !navigator.onLine;
     if (!pending) row?.classList.remove('pending');
-    if (refresh) await loadData(true, APP.targetDate);
+    await finishRecordingWrite(key, refresh);
     if (queuedRecordingSaves().length) scheduleRecordingResume(0);
   }
 }
-async function acceptBeforeDeadline(event,classId,studentId,name){event.preventDefault();event.stopPropagation();const key=`${classId}|${studentId}`;if(APP.loading||APP.saving.has(key))return;if(!confirm(`${name} 학생이 15시 전에 실제 제출한 것을 확인했습니까?\n이 작업은 마감 후 예외 인정으로 기록됩니다.`))return;const button=event.currentTarget,id=requestId('REC_ACCEPT');APP.saving.add(key);button.disabled=true;setSync('예외 인정 저장 중','saving');try{const result=await api('opsAcceptBeforeDeadline',{targetDate:APP.targetDate,classId,studentId,requestId:id},{requestId:id,onSlow:()=>setSync('예외 인정 확인 중','saving')});toast(`${name} 마감 전 제출 인정 완료`);applySummary(result.summary,result.notice);await loadData(true,APP.targetDate,true)}catch(error){if(error.uncertain)await verifyUncertainSave(classId,studentId,true,name);else{setSync('저장 실패','error');toast(error.message);button.disabled=false}}finally{APP.saving.delete(key)}}
+async function acceptBeforeDeadline(event,classId,studentId,name){event.preventDefault();event.stopPropagation();const key=`${classId}|${studentId}`;if(APP.loading||APP.saving.has(key))return;if(!confirm(`${name} 학생이 15시 전에 실제 제출한 것을 확인했습니까?\n이 작업은 마감 후 예외 인정으로 기록됩니다.`))return;const button=event.currentTarget,id=requestId('REC_ACCEPT');let refresh=false;APP.saving.add(key);button.disabled=true;setSync('예외 인정 저장 중','saving');try{const result=await api('opsAcceptBeforeDeadline',{targetDate:APP.targetDate,classId,studentId,requestId:id},{requestId:id,onSlow:()=>setSync('예외 인정 확인 중','saving')});toast(`${name} 마감 전 제출 인정 완료`);applySummary(result.summary,result.notice);refresh=true}catch(error){if(error.uncertain)await verifyUncertainSave(classId,studentId,true,name);else{setSync('저장 실패','error');toast(error.message);button.disabled=false}}finally{await finishRecordingWrite(key,refresh)}}
 async function readServerAgain(){setSync('다시 읽는 중','saving');const data=await loadData(true,APP.targetDate);if(data)toast('CoreDB 상태를 다시 확인했습니다.')}
 async function runAudit(){const out=$('audit-result');out.textContent='진단 중…';try{const result=await api('opsAuditDate',{targetDate:APP.targetDate});out.textContent=JSON.stringify(result,null,2)}catch(error){out.textContent='진단 실패: '+error.message}}
 window.addEventListener('online',()=>{updateNetwork();loadData(true,APP.targetDate).finally(()=>scheduleRecordingResume(0))});window.addEventListener('offline',updateNetwork);document.addEventListener('visibilitychange',()=>{if(!document.hidden){scheduleRecordingResume(0);if(Date.now()-APP.lastLoaded>180000)loadData(false,APP.targetDate)}});
